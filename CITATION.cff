@@ -6,5 +6,14 @@ authors:
   - family-names: Lin
     given-names: Zexin
     affiliation: College of Artificial Intelligence, Nanjing University of Posts and Telecommunications
+    orcid: https://orcid.org/0009-0007-9993-5453
 repository-code: https://github.com/oscar030406/rater-size-position
 license: MIT
+version: 1.0.0
+doi: 10.5281/zenodo.25604484
+keywords:
+  - medical image segmentation
+  - inter-rater variability
+  - benchmark ranking
+  - Dice coefficient
+  - model selection
