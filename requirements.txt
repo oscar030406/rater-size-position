@@ -1,0 +1,12 @@
+numpy>=2.0
+scipy>=1.11
+pillow
+matplotlib
+pytest>=8.0
+# Training, and scoring of the skin images at their original size
+torch
+torchvision
+timm
+transformers
+# Scans in NIfTI files
+nibabel

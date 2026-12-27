@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: If you use this code, please cite the paper.
+title: "Size and Position, More Than Shape: Why Segmentation Models of Compact Targets Trade Places When the Rater Changes"
+type: software
+authors:
+  - family-names: Lin
+    given-names: Zexin
+    affiliation: College of Artificial Intelligence, Nanjing University of Posts and Telecommunications
+repository-code: https://github.com/oscar030406/rater-size-position
+license: MIT
