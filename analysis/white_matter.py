@@ -159,9 +159,9 @@ GAINS = {**dict.fromkeys(("resized", "resized_by_probability", "resized_in_eithe
 
 def matched_scores(data, groups):
     """Dice with the majority vote of outputs that have its total volume, and how large the outputs are beside it."""
-    sizes = np.log(data["prediction_areas"].sum(axis=0) / data["common_areas"].sum())
+    sizes = data["prediction_areas"].sum(axis=0) / data["common_areas"].sum()
     dice = common.mean_table(data["common_matched"][..., None].astype(np.float64), data["run_models"])[:, 0]
-    models = {name: {"matched_dice_pct": dice[i], "size_relative_to_reference": np.exp(sizes[data["run_models"] == i].mean())}
+    models = {name: {"matched_dice_pct": dice[i], "size_relative_to_reference": sizes[data["run_models"] == i].mean()}
               for i, name in enumerate(data["names"].tolist())}
     return {group: {"models": {name: models[name] for name in data["names"][m].tolist()}} for group, (m, _) in groups.items()}
 

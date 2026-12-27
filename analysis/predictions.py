@@ -204,14 +204,14 @@ def matched_scores(data, groups):
     An empty output scores 0 either way. The size of a model is its total area over that of the reference.
     """
     empty = data["prediction_areas"] == 0
-    sizes = np.log(np.maximum(data["prediction_areas"].sum(axis=0), 1) / data["common_areas"].sum())
+    sizes = data["prediction_areas"].sum(axis=0) / data["common_areas"].sum()
     models = {}
     for i, name in enumerate(data["names"].tolist()):
         runs = data["run_models"] == i
         mean = lambda scores, where=slice(None): 100 * scores[:, runs][where].mean(dtype=np.float64)
         models[name] = {"dice_pct": mean(data["common_dice"]), "matched_dice_pct": mean(data["common_matched"]), "empty_pct": mean(empty),
-                        "size_relative_to_reference": np.exp(sizes[runs].mean()),
-                         "matched_dice_of_drawn_pct": mean(data["common_matched"], ~empty[:, runs])}
+                        "size_relative_to_reference": sizes[runs].mean(),
+                        "matched_dice_of_drawn_pct": mean(data["common_matched"], ~empty[:, runs])}
         if "common_in_proportion" in data:
             models[name]["matched_in_proportion_pct"] = mean(data["common_in_proportion"])
     return {group: {"models": {name: models[name] for name in data["names"][m].tolist()}} for group, (m, _) in groups.items()}
