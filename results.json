@@ -3256,6 +3256,38 @@
    }
   }
  },
+ "examples": {
+  "refuge": {
+   "raters": [
+    "R1",
+    "R7"
+   ],
+   "models": [
+    "segformer_b0",
+    "fpn_convnext"
+   ],
+   "gap_pp": [
+    3.69451,
+    -6.3925,
+    -6.35943
+   ]
+  },
+  "riga_taught": {
+   "raters": [
+    "R2",
+    "R5"
+   ],
+   "models": [
+    "R2/segformer_b0",
+    "R5/segformer_b0"
+   ],
+   "gap_pp": [
+    4.46661,
+    -3.68646,
+    -4.3258
+   ]
+  }
+ },
  "other_metrics": {
   "settings": {
    "refuge": {
@@ -149283,7 +149315,12 @@
     "rank_correlation_with_actual": {
      "expected_rms_pp": 0.94014,
      "model_spread": 0.71517,
-     "rater_spread": 0.87603
+     "rater_spread": 0.87603,
+     "product_of_spreads": 0.93808
+    },
+    "typical_factor_between_actual_and_expected": {
+     "law": 1.89972,
+     "product_of_spreads_with_one_fitted_coefficient": 2.68426
     }
    },
    "no_failed": {
@@ -149291,7 +149328,12 @@
     "rank_correlation_with_actual": {
      "expected_rms_pp": 0.92157,
      "model_spread": 0.55418,
-     "rater_spread": 0.92769
+     "rater_spread": 0.92769,
+     "product_of_spreads": 0.93808
+    },
+    "typical_factor_between_actual_and_expected": {
+     "law": 1.82097,
+     "product_of_spreads_with_one_fitted_coefficient": 2.89745
     }
    }
   }
@@ -159647,38 +159689,6 @@
    "lesion": {
     "opposite_pct": 18.95701
    }
-  }
- },
- "examples": {
-  "refuge": {
-   "raters": [
-    "R1",
-    "R7"
-   ],
-   "models": [
-    "segformer_b0",
-    "fpn_convnext"
-   ],
-   "gap_pp": [
-    3.69451,
-    -6.3925,
-    -6.35943
-   ]
-  },
-  "riga_taught": {
-   "raters": [
-    "R2",
-    "R5"
-   ],
-   "models": [
-    "R2/segformer_b0",
-    "R5/segformer_b0"
-   ],
-   "gap_pp": [
-    4.46661,
-    -3.68646,
-    -4.3258
-   ]
   }
  }
 }
