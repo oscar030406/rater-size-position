@@ -2,22 +2,28 @@
 import math
 from itertools import combinations, permutations
 
-from analysis import common
+from analysis import common, sizes
 
 EYE_NAMES = {"refuge": "REFUGE, new camera", "refuge_source": "REFUGE, training camera", "chaksu_to_refuge": "Ch\\'ak\\d{s}u to REFUGE",
-             "refuge_to_chaksu": "REFUGE to Ch\\'ak\\d{s}u", "chaksu": "Ch\\'ak\\d{s}u", "riga": "RIGA+", "riga_taught": "RIGA+, one teacher each"}
-SKIN_NAMES = {"skin_T2_T1": "ISIC, semi-automatic and polygon", "skin_T2_T3": "ISIC, semi-automatic and automatic",
-              "skin_T1_T3": "ISIC, polygon and automatic"}
+             "refuge_to_chaksu": "REFUGE to Ch\\'ak\\d{s}u", "chaksu": "Ch\\'ak\\d{s}u", "riga": "RIGA+", "riga_taught": "RIGA+, single-rater models"}
+SKIN_PAIRS = {"skin_T2_T1": "Semi-automatic and polygon", "skin_T2_T3": "Semi-automatic and automatic", "skin_T1_T3": "Polygon and automatic"}
+SKIN_NAMES = {pair: f"Skin, {name[0].lower()}{name[1:]}" for pair, name in SKIN_PAIRS.items()}
+KINDS = {"cup": "Optic cup", "disc": "Optic disc", "lesion": "Skin lesions"}
+# The groups of the table of the two steps: heading, target, and whether every model learned from one rater.
+STEP_GROUPS = (("Main settings, optic cup", "cup", False), ("Main setting, optic disc", "disc", False),
+               ("Single-rater models, optic cup", "cup", True), ("Skin lesions", "lesion", False))
 MODEL_NAMES = {"fpn_convnext": "FPN-ConvNeXt", "deeplabv3_r50": "DeepLabV3", "segformer_b0": "SegFormer", "unet_r34": "U-Net, ResNet-34",
-               "unet_scratch": "U-Net, from scratch", "nnunet_2d": "nnU-Net style"}
+               "unet_scratch": "U-Net from scratch", "nnunet_2d": "nnU-Net style"}
 TRAINING_IMAGES = {"refuge": 320, "refuge_source": 320, "refuge_to_chaksu": 320, "riga": 232, "riga_taught": 232, "chaksu": 1009,
                    "chaksu_to_refuge": 1009, **dict.fromkeys(SKIN_NAMES, 2075)}
 SCANNERS = {"utrecht": "Philips, Utrecht", "singapore": "Siemens, Singapore", "ge3t": "GE, Amsterdam"}
-# What differs between the training and the test images.
-SHIFTS = {"refuge": "camera", "refuge_source": "none", "chaksu_to_refuge": "data set", "refuge_to_chaksu": "data set", "chaksu": "none",
-          "riga": "source", "riga_taught": "source", **dict.fromkeys(SKIN_NAMES, "none")}
 ORGANS = {"pancreas": "CT, pancreas", "kidney": "CT, kidneys", "liver": "CT, liver"}
+PUBLISHED = {"ji2021_cup_dice": "Optic cup, Dice (Ji et al. 2021)", "ji2021_cup_soft": "Optic cup, soft Dice (Ji et al. 2021)",
+             "liao2023_cup_soft": "Optic cup, soft Dice (Liao et al. 2024)", "ji2021_disc_soft": "Optic disc, soft Dice (Ji et al. 2021)",
+             "liao2023_disc_soft": "Optic disc, soft Dice (Liao et al. 2024)", "wu2024_nodule_dice": "Lung nodules, Dice (Wu et al. 2024)"}
 METRICS = ("dice", "iou", "assd", "hd95", "nsd_1px", "nsd_2px", "nsd_3px")
+TUMOR_TRAINING = 45                 # patients whose tumors the models learned from
+MAIN = 1                            # least typical change of the main settings, in points
 NONE = "--"
 
 
@@ -95,7 +101,7 @@ WITHOUT_EXTREME = r"\quad without R4"
 def body(r, cells, only=("cup", "disc", "lesion"), taught=False, without_extreme=None):
     """Rows of the settings for which cells returns something, with a gap between kinds of target.
 
-    Models taught by single raters played no part in finding the methods. Their two rows stand at the end if ``taught``.
+    The two rows of the single-rater models stand at the end if ``taught``.
     ``without_extreme`` gives the cells of one more row for the cup, without the rater who draws the largest cups and the models of that rater.
     """
     lines, last = [], None
@@ -115,29 +121,54 @@ def body(r, cells, only=("cup", "disc", "lesion"), taught=False, without_extreme
     return "\n".join(lines) + "\n"
 
 
-def data(r):
-    """Images, raters and trained models of every setting, with the disc and the cup in one row and the new data at the end."""
+def heading(name, columns):
+    return rf"\multicolumn{{{columns}}}{{@{{}}l}}{{\emph{{{name}}}}} \\"
+
+
+def grouped(r, cells, only=tuple(KINDS), tumor=None):
+    """Rows of the settings for which cells returns something, under a heading for each kind of target.
+
+    The single-rater models stand behind the others. The cells of the pancreatic tumors, if given, make the last row.
+    """
     lines = []
-    for s, st, block in sorted(r.settings(), key=lambda q: q[0] == "riga_taught"):
-        if st == "disc":
-            continue
-        if s == "riga_taught":
-            lines.append(r"\addlinespace[2pt]")
-        skin = st == "lesion"
-        if s == "skin_T2_T1":
-            lines.append(r"\addlinespace[2pt]")
-        images = r.d["skin_reference_change"]["pairs"][s[5:]]["images"] if skin else block["images"]
-        raters = "2 methods" if skin else str(len(block["raters"]))
-        # Models taught by single raters are named teacher/architecture and have three seeds, like the skin models.
-        count = "5 $\\times$ 3" if skin else f"{len(block['models'])} $\\times$ {3 if s == 'riga_taught' else 5}"
-        lines.append(" & ".join([SKIN_NAMES.get(s) or EYE_NAMES[s], f"{TRAINING_IMAGES[s]:,}", f"{images:,}", SHIFTS[s], raters, count]) + r" \\")
-    white, tumor = r.d["wmh_reference_change"]["settings"]["all"], r.d["tumor_change"]
-    # Every model for white-matter lesions learns from the 30 patients of one scanner and is scored on the patients of all three.
-    lines += [f"WMH, three scanners & 30 & {white['cases']} & scanner & 3 & {len(white['models'])} $\\times$ 3" + r" \\",
-              f"Pancreatic tumors in CT & 45 & {tumor['cases']} & none & {len(tumor['raters'])} & {len(tumor['models'])} $\\times$ 3" + r" \\"]
-    patients = max(b["patients"] + b["patients_left_out"] for b in r.d["abdominal_ct"]["organs"].values())
-    lines += [r"\addlinespace[2pt]", f"CURVAS, three organs in CT & 16 & {patients} & none & 3 & 6 $\\times$ 3" + r" \\"]
+    for kind in only:
+        found = [(SKIN_PAIRS.get(s) or EYE_NAMES[s], values) for s, st, block in sorted(r.settings(), key=lambda q: q[0] == "riga_taught")
+                 if st == kind and (values := cells(s, st, block))]
+        if found:
+            lines += [r"\addlinespace[3pt]"] * bool(lines) + [heading(KINDS[kind], 1 + len(found[0][1]))]
+            lines += [" & ".join([rf"\quad {name}", *values]) + r" \\" for name, values in found]
+    if tumor:
+        lines += [r"\addlinespace[3pt]", " & ".join([r"\emph{Pancreatic tumors}", *tumor]) + r" \\"]
     return "\n".join(lines) + "\n"
+
+
+def data(r):
+    """Images, raters and trained models of every setting, with the disc and the cup in one row."""
+    row = lambda *cells: " & ".join([r"\quad " + cells[0], *cells[1:]]) + r" \\"
+    # Four architectures learn from every rater and six on every scanner of the brain, with three seeds each.
+    each = lambda models, groups, name: rf"({len(models) // groups} $\times$ {groups} {name}) $\times$ 3"
+    gap, eyes, single, skin = r"\addlinespace[3pt]", [], [], []
+    for s, st, block in r.settings():
+        if st == "lesion":
+            images = r.d["skin_reference_change"]["pairs"][s[5:]]["images"]
+            skin.append(row(SKIN_PAIRS[s], f"{TRAINING_IMAGES[s]:,}", f"{images:,}", "2 methods", "5 $\\times$ 3"))
+        elif st == "cup":
+            raters = len(block["raters"])
+            numbers = f"{TRAINING_IMAGES[s]:,}", f"{block['images']:,}", str(raters)
+            if s == "riga_taught":
+                single.append(row(EYE_NAMES["riga"], *numbers, each(block["models"], raters, "raters")))
+            else:
+                eyes.append(row(EYE_NAMES[s], *numbers, f"{len(block['models'])} $\\times$ 5"))
+    tumor, white = r.d["tumor_change"], r.d["wmh_reference_change"]["settings"]["all"]
+    raters = len(tumor["raters"])
+    return "\n".join([
+        heading("The twelve retinal settings: optic disc and cup, models trained on the majority vote", 5), *eyes, gap,
+        heading("Optic disc and cup, single-rater models", 5), *single, gap,
+        heading("Skin lesions", 5), *skin, gap,
+        heading("Pancreatic tumors, single-rater models (numbers of patients)", 5),
+        row("CURVAS-PDACVI", str(TUMOR_TRAINING), str(tumor["cases"]), str(raters), each(tumor["models"], raters, "raters")), gap,
+        heading("White-matter lesions (numbers of patients)", 5),
+        row("WMH 2017", r"3 $\times$ 30", rf"3 $\times$ {white['cases'] // 3}", "3", each(white["models"], 3, "scanners"))]) + "\n"
 
 
 def outlines(r):
@@ -154,6 +185,27 @@ def average_block(r, s, st):
     """The step of size and position in two parts, with the reversals that each step brings."""
     a = r.d["average_step"]
     return a["skin"][s[5:]]["bce"] if st == "lesion" else a["settings"].get(s, {}).get(st)
+
+
+def steps(r):
+    """The two steps and the control in the main settings, for the single-rater models, on skin lesions and on tumors."""
+    def row(name, gaps, typical):
+        x = gaps["size_position"]
+        return " & ".join([name, points(typical), number(left(gaps["shape"]["share_pct"]), 0), ranged(x["left_pct"], x["left_ci95_pct"]),
+                           number(left(gaps["random_pixels"]["share_pct"]), 0)]) + r" \\"
+
+    lines = []
+    for title, target, single in STEP_GROUPS:
+        lines.append(heading(title, 5))
+        for s, st, block in r.settings():
+            gaps = block["gaps"]["all"]
+            typical = gaps["size_position"]["actual_rms_pp"]
+            if st == target and (s == "riga_taught") == single and typical >= MAIN:
+                lines.append(row(rf"\quad {SKIN_PAIRS.get(s) or EYE_NAMES['riga' if single else s]}", gaps, typical))
+        lines.append(r"\addlinespace[3pt]")
+    tumor = r.d["tumor_change"]
+    lines.append(row(r"\emph{Pancreatic tumors}", tumor["gaps"]["all"], tumor["coefficient"]["by_median_volume"]["all"]["actual_rms_pp"]))
+    return "\n".join(lines) + "\n"
 
 
 def redraws(r, group, taught=False):
@@ -202,10 +254,9 @@ def reversal_cells(x):
     For all reversals, also how many are there after size and position but not in the end.
     """
     first = x["size_and_position"]
-    return [str(x["order_reversed"]["count"]), str(first["order_reversed"]["count"]), str(first["order_reversed_only_midway"]["count"]),
-            str(x["random_pixels"]["order_reversed"]["count"])] + [
-            str(count) for kind in ("clearly_reversed", "first_place_changed")
-            for count in (x[kind]["count"], first[kind]["count"], x["random_pixels"][kind]["count"])]
+    counts = [x["order_reversed"], first["order_reversed"], first["order_reversed_only_midway"], x["random_pixels"]["order_reversed"]]
+    counts += [some[kind] for kind in ("clearly_reversed", "first_place_changed") for some in (x, first, x["random_pixels"])]
+    return [f"{found['count']:,}" for found in counts]
 
 
 def reversals(r):
@@ -214,8 +265,8 @@ def reversals(r):
         return block and reversal_cells(block["reversals"][group])
 
     each = body(r, cells, taught=True, without_extreme=lambda *setting: cells(*setting, group="core"))
-    pooled = r.d["average_step"]["reversals"]              # without the models taught by single raters
-    rows = [("All other eye settings", pooled["eye"]["all"]), (r"\quad without the U-Net from scratch", pooled["eye"]["no_failed"]),
+    pooled = r.d["average_step"]["reversals"]              # without the single-rater models
+    rows = [("All twelve retinal settings", pooled["eye"]["all"]), (r"\quad without the U-Net from scratch", pooled["eye"]["no_failed"]),
             ("All pairs of skin outlines", pooled["skin"]["all"]), (r"\quad without the U-Net from scratch", pooled["skin"]["no_failed"])]
     return each + r"\midrule" + "\n" + "".join(" & ".join([name, *reversal_cells(x)]) + r" \\" + "\n" for name, x in rows)
 
@@ -235,10 +286,13 @@ def rankings(r):
 
 
 def choosing(r):
-    """Mean and largest loss of Dice under one rater when the first place under another rater is kept."""
+    """Mean and largest loss of Dice under one rater when the first place under another rater is kept.
+
+    The single-rater models have no U-Net from scratch among them, so that their rows end after the first half.
+    """
     def cells(s, st, _):
         out = []
-        for group in ("all", "no_failed"):
+        for group in ("all", "no_failed")[:2 - (s == "riga_taught")]:
             c = r.on_models(s, st, "changed_predictions", group)
             if not c:
                 return None
@@ -271,6 +325,74 @@ def new_rater(r, group, only, at_home=False):
     return body(r, cells, only)
 
 
+def adapting(r):
+    """What a new rater gains from another model, a threshold, resizing and fine-tuning, for the cup, the skin and the tumors.
+
+    Of the single-rater models, those that had learned from the new rater are neither kept nor switched to.
+    """
+    tuned = r.d["fine_tuning"]["settings"]
+
+    def row(groups, switched=None, tune=None):
+        b = groups["all"]
+        few = lambda way: b["gain"].get(way, {}).get("few", {}).get("5", {})
+        return [number(b["keep_pct"]), points(b["gain"]["best_model"]["all_images"]["mean_pp"] if switched is None else switched),
+                points(few("threshold").get("mean_pp")), ranged(few("resized")["mean_pp"], few("resized")["ci95_pp"], None),
+                points(b["gain"]["resized"]["all_images"]["mean_pp"]), ranged(tune["mean_pp"], tune["ci95_pp"], None) if tune else NONE]
+
+    def cells(s, st, _):
+        groups = r.on_models(s, st, "resized_for_a_rater", "groups")
+        if s == "riga_taught":
+            return row(groups, r.d["taught_models"][st]["switching"]["all"]["models_of_other_raters_pp"])
+        return row(groups, tune=tuned[s]["fixed"]["all"]["fine_tuned"] if st == "cup" and s in tuned else None)
+
+    tumor = r.d["tumor_change"]
+    return grouped(r, cells, ("cup", "lesion"),
+                   row(tumor["resized_for_a_rater"]["groups"], tumor["switching"]["all"]["models_of_other_raters_pp"]))
+
+
+def leaderboard(r, setting="refuge", structure="cup", raters=("R1", "R7")):
+    """The six models of one setting as a benchmark with the majority vote would rank them, and what the raters with the largest and
+    the smallest outlines would say. The last row is for circles that have the center and the area of the reference."""
+    models = r.on_models(setting, structure, "matched_scores", "all", "models")
+    under = r.on_models(setting, structure, "changed_predictions", "all", "as_drawn", "scores_pct")
+    lines = [" & ".join([MODEL_NAMES[name], number(x["dice_pct"]), number(x["matched_dice_pct"]), number(x["size_relative_to_reference"], 2),
+                         number(x["empty_pct"]), *(number(under[name][rater]) for rater in raters)]) + r" \\"
+             for name, x in sorted(models.items(), key=lambda q: -q[1]["dice_pct"])]
+    circle = r.d["outline_shape"]["circles"]["references"][f"{setting}/{structure}"]["majority"]
+    last = " & ".join(["Circle", NONE, number(circle), *[NONE] * (2 + len(raters))]) + r" \\"
+    return "\n".join([*lines, r"\addlinespace[2pt]", last]) + "\n"
+
+
+def leaders(r):
+    """Which models lead as the outlines of the majority vote grow from half to twice their size, with the relative size of each, and how
+    many changes of first place go to a model that draws larger, for the vote and every rater, between the smallest and the largest rater."""
+    found = r.d["winner_by_size"]["settings"]
+
+    def cells(s, st, _):
+        if s not in found or s == "riga_taught":
+            return None
+        block, models = found[s][st], r.on_models(s, st, "matched_scores", "all", "models")
+        near = [x["total_area"] for x in sizes.changes_in_range(r.d, s, st, "all")]
+        vote = block["groups"]["all"]["starts"][sizes.MAJORITY]
+        grown = [x - vote["x"] for x in block["level_x"][sizes.MAJORITY]]
+        firsts = [q["model"] for q in vote["segments"] if grown[q["to_level"]] >= -math.log(2) and grown[q["from_level"]] <= math.log(2)]
+        return [r"$\to$ ".join(f"{MODEL_NAMES[m]} ({number(models[m]['size_relative_to_reference'], 3)}) " for m in firsts).strip(),
+                f"{sum(near)} of {len(near)}" if near else NONE]
+    return grouped(r, cells, ("cup", "disc"))
+
+
+def published(r):
+    """Published scores of models that each learned from one rater: actual and expected typical change, and how the actual changes agree
+    with the expected ones and with the reading that a model scores best under the rater that it learned from."""
+    lines = []
+    for key, name in PUBLISHED.items():
+        x = r.d["published_tables"]["tables"][key]
+        largest, smallest = max(x["rater_sizes"]), min(x["rater_sizes"])
+        lines.append(" & ".join([name, number(x["mean_score_pct"]), number(100 * (largest / smallest - 1), 0), points(x["actual_rms_pp"]),
+                                 points(x["expected_rms_pp"]), number(x["correlation"], 2), number(x["own_teacher_correlation"], 2)]) + r" \\")
+    return "\n".join(lines) + "\n"
+
+
 def new_data(r):
     """Actual and expected change, the largest loss before and after matching, and what helps a new rater.
 
@@ -290,6 +412,10 @@ def new_data(r):
                          r.d["coefficient"]["settings"]["riga_taught"][st]["groups"][group],
                          block["changed_predictions"][group], "size_position", block["resized_for_a_rater"]["groups"][group]["gain"],
                          r.d["taught_models"][st]["switching"][group]["models_of_other_raters_pp"]))
+    # The architectures of the single-rater models after training on the majority vote.
+    vote = r.d["coefficient"]["settings"]["riga"]["cup"]["groups"]["taught_architectures"]
+    lines.insert(2, " & ".join([r"\quad trained on the majority vote", points(vote["actual_rms_pp"]), points(vote["expected_rms_pp"]),
+                                *[NONE] * 5]) + r" \\")
     tumor = r.d["tumor_change"]
     lines.append(r"\addlinespace[2pt]")
     for group, name in (("all", "Pancreatic tumors"), ("core", r"\quad without R5")):
@@ -346,11 +472,11 @@ def tumors(r):
         r"\addlinespace[2pt]",
         line(r"Moved by size and position (\%)", lambda b, g: number(left(step(b, g, "shape")["share_pct"]), 0)),
         line(r"Moved by shape (\%)", lambda b, g: ranged(step(b, g, "size_position")["left_pct"], step(b, g, "size_position")["left_ci95_pct"])),
-        line(r"\quad by as many random voxels", lambda b, g: number(left(step(b, g, "random_pixels")["share_pct"]), 0)),
-        line(r"\quad both if the outlines are scaled in proportion", in_proportion),
-        line(r"Share of the change from one factor and one shift per rater (\%)", habit),
+        line(r"\quad random pixels", lambda b, g: number(left(step(b, g, "random_pixels")["share_pct"]), 0)),
+        line(r"\quad both, scaled in proportion", in_proportion),
+        line(r"Share of the change from habit (\%)", habit),
         r"\addlinespace[2pt]",
-        line("Reversals: all, after step 1, control", turned("order_reversed")),
+        line("Reversals: all, after step 1, after step 1 of the control", turned("order_reversed")),
         line(r"\quad undone by the change of shape",
              lambda b, g: str(b["average_step"]["reversals"][g]["size_and_position"]["order_reversed_only_midway"]["count"])),
         line(r"\quad clear ones", turned("clearly_reversed")),
@@ -367,7 +493,7 @@ def worse(x):
 def few_images(r):
     """Share of cases, expected and actual gain, and how many end worse, for the cup and for skin lesions side by side.
 
-    By the number of outlined images first, then for five images by the gain that they let expect.
+    By the number of outlined images first, then for five images by the gain that they predict.
     """
     pools = [r.d["model_change"]["outcomes"][st]["all"] for st in ("cup", "lesion")]
 
@@ -426,7 +552,7 @@ def cup_to_disc(r):
         x, moved = found[s]["error"], found[s]["change_of_error"]["5"]
         lines.append(" & ".join([EYE_NAMES[s], number(found[s]["between_two_raters"], 3),
                                  *(number(x[way]["mean"], 3) for way in ("as_drawn", "5", "10", "all_images")),
-                                 f"{number(moved['mean'], 3)} [{', '.join(number(v, 3) for v in moved['ci95'])}]"]) + r" \\")
+                                 ranged(moved["mean"], moved["ci95"], 3)]) + r" \\")
     return "\n".join(lines) + "\n"
 
 
@@ -626,7 +752,7 @@ def where_points_go(r):
 
 
 def expected(r):
-    """The change that the two spreads of size let expect and the actual one, with the three organs in CT at the end."""
+    """The change that the two spreads of size predict and the actual one, with the three organs in CT at the end."""
     def columns(groups):
         out = [number(100 * groups["all"]["rater_spread"])]
         for g in ("all", "no_failed"):
@@ -727,38 +853,42 @@ def metrics(r):
 
 TABLES = {
     "table1": data,
-    "table2": lambda r: redraws(r, "all"),
-    "table3": lambda r: new_rater(r, "all", ("cup", "lesion")),
-    "table4": new_data,
+    "table3": steps,
+    "table4": leaderboard,
     "tableS2": outlines,
-    "tableS3": lambda r: redraws(r, "no_failed", taught=True),
-    "tableS4": between_models,
+    "tableS3_top": lambda r: redraws(r, "all", taught=True),
+    "tableS3_bottom": lambda r: redraws(r, "no_failed"),
+    "tableS4": reversals,
     "tableS5": one_property,
-    "tableS6": reversals,
-    "tableS7": metrics,
-    "tableS8": square_law,
-    "tableS9_top": expected,
-    "tableS9_bottom": elongation,
-    "tableS10": rankings,
-    "tableS11": choosing,
-    "tableS12_disc": lambda r: new_rater(r, "all", ("disc",)),
-    "tableS12_cup_without_R1_R7": lambda r: new_rater(r, "core", ("cup",)),
-    "tableS12_skin_without_failed_model": lambda r: new_rater(r, "no_failed", ("lesion",)),
-    "tableS12_chosen_on_training_data": lambda r: new_rater(r, "all", ("cup", "disc"), at_home=True),
-    "tableS12_chosen_on_training_data_without_R1_R7": lambda r: new_rater(r, "core", ("cup",), at_home=True),
-    "tableS13_top": few_images,
-    "tableS13_bottom": few_images_by_setting,
-    "tableS14": cup_to_disc,
-    "tableS15": fine_tuning_parts,
-    "tableS16": where_points_go,
-    "tableS17": orders,
-    "tableS18": tumors,
-    "tableS19": lesion_changes,
-    "tableS20": lesion_gains,
-    "tableS21": lambda r: scores(r, ("cup", "lesion")),
-    "tableS22": lambda r: scores(r, ("disc",)),
-    "tableS23": scores_white_matter,
-    "tableS24": beside_the_circle,
+    "tableS6": tumors,
+    "tableS7": lesion_changes,
+    "tableS8": metrics,
+    "tableS9": leaders,
+    "tableS10_top": expected,
+    "tableS10_bottom": elongation,
+    "tableS11": published,
+    "tableS12": square_law,
+    "tableS13": lesion_gains,
+    "tableS14": lambda r: scores(r, ("cup", "lesion")),
+    "tableS15": lambda r: scores(r, ("disc",)),
+    "tableS16": rankings,
+    "tableS17": beside_the_circle,
+    "tableS18": choosing,
+    "tableS19": adapting,
+    "tableS20_disc": lambda r: new_rater(r, "all", ("disc",)),
+    "tableS20_cup_without_R1_R7": lambda r: new_rater(r, "core", ("cup",)),
+    "tableS20_skin_without_failed_model": lambda r: new_rater(r, "no_failed", ("lesion",)),
+    "tableS20_chosen_on_training_data": lambda r: new_rater(r, "all", ("cup", "disc"), at_home=True),
+    "tableS20_chosen_on_training_data_without_R1_R7": lambda r: new_rater(r, "core", ("cup",), at_home=True),
+    "tableS21": cup_to_disc,
+    "tableS22_top": few_images,
+    "tableS22_bottom": few_images_by_setting,
+    "tableS23": fine_tuning_parts,
+    "tableS24": where_points_go,
+    "tableS25": between_models,
+    "tableS26": orders,
+    "tableS27": new_data,
+    "tableS28": scores_white_matter,
 }
 
 

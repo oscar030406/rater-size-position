@@ -10,7 +10,7 @@ rater's outlines, the same predictions can rank differently. We turned one rater
 first size and position, then shape, and scored the same predictions after each step.
 
 - **Size and position matter most.** On the optic disc and cup, 97% of 806 reversals of two models had already happened after
-  the first step. With random pixels changed in place of the shape, it is 81%.
+  the first step. If that step holds back random pixels in place of the shape, it is 81%.
 - **A simple law.** The Dice lost to a wrong size grows with the square of the mismatch, with nothing fitted. In our data this
   holds up to a size ratio of about 1.5.
 - **What to do with it.** Benchmarks can also report the Dice at matched size and position, and the relative size of each model.
@@ -19,10 +19,10 @@ first size and position, then shape, and scored the same predictions after each 
 - **Limits.** Resizing did not help on pancreatic tumors, whose size ratio varies from patient to patient. On white-matter
   lesions, many and small, volume explained little on two of three scanners.
 
-![Part of every change of a gap that comes with size and position, and with shape, for optic disc and cup, skin lesions and pancreatic tumors](figure.png)
+![Change of every gap in step 1, in step 2 and through random pixels, for optic disc and cup, skin lesions and pancreatic tumors](figure.png)
 
-*How the gap between two models changes from one rater to another. Each change is split into the part from size and position
-(green) and the part from shape (orange).*
+*How the gap between two models changes from one rater to another. On the diagonal, one step brings the whole change. Gray:
+random pixels in place of shape, just as many.*
 
 ## Try it without data
 
@@ -67,9 +67,9 @@ images are enough to find a factor. Masks can be PNG, TIFF, BMP or NPY files, or
 | `relative_size` | Total area of the model divided by that of the rater |
 | `empty_pct` | Percent of empty masks. They count 0 in both scores |
 | `factor`, `dice_resized` | Area factor with the highest mean Dice on these images, and that Dice |
-| `expected_gain` | Points of Dice that the law expects from resizing on new images |
+| `expected_gain` | Points of Dice that the law expects from resizing on new images. From five images this is rough and often too high |
 
-Resize the masks of a model by its factor. If the expected gain is below one point, leave them as they are.
+Resize the masks of a model by its factor. If the expected gain is below one point, resizing is hardly worth it.
 
 ## Contents
 
@@ -84,16 +84,17 @@ Resize the masks of a model by its factor. If the expected gain is below one poi
 
 ## Reproduce the paper
 
-**Tables, in seconds.** `python -m analysis tables` writes the rows of every table from `results.json`.
-
-**Statistics, in about an hour.** Unpack `scores-1.zip` and `scores-2.zip` from
-[release v1.0](https://github.com/oscar030406/rater-size-position/releases/tag/v1.0) here (3.4 GB, CC BY 4.0). It takes 8 GB
-of memory.
+**Tables and Figures 3 to 6, in seconds.** They only need `results.json`. Figures 1 and 2 show outlines and also need the data
+and the trained models.
 
 ```bash
-python -m analysis summarize     # all of results.json
-python -m analysis figures       # Figures 2, 4 and 5; the other two also need the predictions
+python -m analysis tables
+python -m analysis figures
 ```
+
+**Statistics, in about an hour.** Unpack the archives `scores-01.zip` to `scores-20.zip` from
+[release v1.0](https://github.com/oscar030406/rater-size-position/releases/tag/v1.0) here (3.4 GB, CC BY 4.0).
+`python -m analysis summarize` then computes all of `results.json`. It takes 8 GB of memory.
 
 **Everything, in several days on one GPU.** Download the data as [data/README.md](data/README.md) describes, then:
 
@@ -108,7 +109,7 @@ python -m analysis figures
 
 On a laptop with a GeForce RTX 5070, training took 5 to 15 hours per data set and up to 3 GB of GPU memory. Preparing the
 tumors needs 18 GB of main memory. The scans of CURVAS (organs) need a conversion that is not part of this code; their scores
-are in `scores-2.zip`. Models that are trained again differ slightly from ours, and so do all numbers.
+are in `scores-01.zip`. Models that are trained again differ slightly from ours, and so do all numbers.
 
 ## Citation and license
 

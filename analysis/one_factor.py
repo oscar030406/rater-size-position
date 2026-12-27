@@ -205,7 +205,8 @@ def gap_law(found, groups, dimensions=2):
     """The change of every gap between two models from one rater to another, beside the change that the law expects.
 
     Expected is what the squared mismatches of the four pairs of a model and a rater add up to, with one coefficient for
-    all. ``same_direction`` counts the changes of at least 1 point and how many of them go the way expected.
+    all. ``same_direction`` counts the changes of at least 1 point and how many of them go the way expected. The correlation
+    counts every pair in both orders, so that it does not depend on how the names are sorted.
     """
     size = np.log(found["ratio"])**2
     mismatch = {"size": size}
@@ -226,8 +227,10 @@ def gap_law(found, groups, dimensions=2):
         for name, squares in mismatch.items():
             expected = -changes(law.expected_gain(found["dice_pct"][m][:, r].mean() / 100, squares))
             toward = (expected * actual > 0) & (np.abs(expected) > law.ROUNDING)
+            # Around zero, because every pair counts in both orders.
+            correlation = expected @ actual / np.sqrt((expected @ expected) * (actual @ actual)) if len(actual) > 2 else None
             report[group]["expected"][name] = {
-                "rms_pp": planar.rms(expected), "correlation": np.corrcoef(expected, actual)[0, 1] if len(actual) > 2 else None,
+                "rms_pp": planar.rms(expected), "correlation": correlation,
                 "same_direction": {"changes_of_at_least_1pp": large.sum(), "of_these": (toward & large).sum()}}
     return report
 

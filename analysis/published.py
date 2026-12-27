@@ -30,7 +30,10 @@ TABLES = {
     "ji2021_cup_soft": ("RIGA", "cup", [
         [78.96, 76.68, 77.52, 75.75, 77.83, 74.13], [78.82, 80.65, 77.12, 77.42, 78.00, 73.80], [77.02, 77.31, 82.49, 76.14, 76.40, 74.85],
         [76.47, 80.42, 76.69, 86.88, 72.31, 68.95], [78.37, 76.73, 78.13, 72.67, 80.53, 74.44], [77.72, 75.35, 75.10, 69.90, 78.31, 78.60]]),
-    # Liao et al. 2023, Table I (soft Dice)
+    "ji2021_disc_soft": ("RIGA", "disc", [
+        [95.11, 93.88, 95.24, 95.15, 95.60, 95.55], [95.74, 95.48, 95.38, 95.12, 95.01, 95.27], [95.30, 94.63, 96.21, 94.73, 94.14, 95.09],
+        [95.20, 94.38, 94.81, 96.58, 95.52, 95.39], [95.18, 94.82, 95.05, 95.18, 95.34, 95.97], [95.05, 94.64, 95.39, 95.16, 95.09, 96.34]]),
+    # Liao et al. 2024, Table I (soft Dice)
     "liao2023_cup_soft": ("RIGA", "cup", [
         [84.29, 80.79, 79.82, 78.91, 80.49, 76.57], [84.71, 84.20, 79.87, 81.16, 80.91, 77.93], [82.76, 79.69, 83.10, 78.39, 81.47, 76.73],
         [81.46, 82.16, 78.53, 87.90, 74.47, 70.57], [82.93, 79.99, 81.62, 75.94, 83.15, 77.64], [80.94, 78.48, 78.14, 73.62, 81.64, 80.45]]),
@@ -105,9 +108,15 @@ def compare(scores, model_areas, rater_areas):
     # What is known if only the order of the sizes is given.
     ranks = np.outer(*(np.argsort(np.argsort(v)) - (len(v) - 1) / 2 for v in (x, r)))
     correlation = lambda other: float(np.corrcoef(observed.ravel(), other.ravel())[0, 1])
-    return {"actual_rms_pp": float(to_pairs * interaction_rms(table)), "expected_rms_pp": float(to_pairs * interaction_rms(expected)),
+    return {"mean_score_pct": float(table.mean()), "rater_sizes": np.exp(r).tolist(),
+            "actual_rms_pp": float(to_pairs * interaction_rms(table)), "expected_rms_pp": float(to_pairs * interaction_rms(expected)),
             "correlation": correlation(expected), "order_only_correlation": correlation(ranks),
             "own_teacher_correlation": correlation(centered(np.eye(n, k))), "actual_pp": observed.tolist(), "expected_pp": expected.tolist()}
+
+
+def agreement(name, scores):
+    """Correlation of a published table with other scores by the same raters, once the means of models and raters are removed from both."""
+    return float(np.corrcoef(*(centered(np.asarray(table, dtype=float)).ravel() for table in (TABLES[name][2], scores)))[0, 1])
 
 
 def summarize():
@@ -116,7 +125,7 @@ def summarize():
         # For the nodules, one set of sizes stands for both the models and the raters.
         areas = [sizes["RIGA"][part][structure] for part in ("train", "test")] if data == "RIGA" else [sizes["LIDC"]["nodule"]] * 2
         found[name] = compare(scores, *areas)
-    return {"published_tables": {"tables": found}}
+    return {"published_tables": {"tables": found, "correlation_of_the_disc_tables": agreement("ji2021_disc_soft", TABLES["liao2023_disc_soft"][2])}}
 
 
 if __name__ == "__main__":

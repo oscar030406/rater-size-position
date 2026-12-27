@@ -2,6 +2,7 @@
 from itertools import pairwise
 
 import numpy as np
+from scipy.stats import rankdata
 
 from analysis import common
 from redraw import law, planar
@@ -93,12 +94,15 @@ def follow_kept(ways, leading, pairs, best_among=None):
         gain["resized_minus_threshold"] = {"few": gain["resized"]["few"] - gain["threshold"]["few"]}
     best = (native if best_among is None else best_among)[..., b].max(axis=1)
     gain["best_model"] = {"all_images": (best - keep).mean(axis=-1)}
+    if best_among is None:
+        # The best model on the images that are not outlined, on which the resized one is scored too.
+        gain["resized_minus_best_model"] = {"few": (few["resized"] - few_native[..., b].max(axis=-2)).mean(axis=(2, 3))}
     return kept, keep, few, gain
 
 
 # What to report of every gain: the mean on all images, the mean on few images, and the interval of the latter.
 REPORTED_GAINS = {"resized": ("all_images", "few", "ci95"), "resized_by_probability": ("few", "ci95"), "resized_in_either_order": ("few", "ci95"),
-                  "threshold": ("few",), "resized_minus_threshold": ("ci95",), "best_model": ("all_images",)}
+                  "threshold": ("few",), "resized_minus_threshold": ("ci95",), "best_model": ("all_images",), "resized_minus_best_model": ("ci95",)}
 # The same for the model that led on the data it learned from.
 REPORTED_AT_HOME = {"resized": ("all_images", "few", "ci95"), "threshold": ("few",), "best_model": ("all_images",)}
 
@@ -137,15 +141,29 @@ def by_expected_gain(expected, gained, with_losses=True):
     return report
 
 
-def expected_from_few(data, order, sizes):
-    """Points that the law lets one expect from one factor, judged from the outlined images, as (size, draw, rater, run).
+def chance_to_tell(score, worse):
+    """The chance that of two cases the one that ended worse has the lower score, with ties as one half (area under the ROC curve)."""
+    count, others = worse.sum(), (~worse).sum()
+    return 1 - (rankdata(score)[worse].sum() - count * (count + 1) / 2) / (count * others) if count and others else None
 
-    An output without any ratio of the areas has nothing to be compared with and gains nothing.
-    """
-    ratios, native = law.log_ratios(data["reference_areas"], data["prediction_areas"]), data["as_drawn"].swapaxes(1, 2).astype(np.float64)
-    mismatch = lambda some: np.nan_to_num(law.median_without_gaps(ratios[some], axis=1))**2
-    return np.stack([law.expected_gain(native[order[:, :size]].mean(axis=1), mismatch(order[:, :size]))
-                     for size in sizes])
+
+def forecast(expected, gained, mismatch):
+    """How far the expected gains lie from the actual ones, in points, and how well they tell which cases end worse, beside the mismatch alone."""
+    worse = gained < -law.ROUNDING
+    return {"rms_error_pp": np.sqrt(np.mean((expected - gained)**2)),
+            "chance_to_tell_worse": {"law": chance_to_tell(expected, worse), "mismatch_alone": chance_to_tell(mismatch, worse)}}
+
+
+def mismatch_from_few(data, order, sizes):
+    """The median log ratio of the areas over the outlined images, as (size, draw, rater, run). An output without any ratio gets 0."""
+    ratios = law.log_ratios(data["reference_areas"], data["prediction_areas"])
+    return np.stack([np.nan_to_num(law.median_without_gaps(ratios[order[:, :size]], axis=1)) for size in sizes])
+
+
+def expected_from_few(data, mismatch, order, sizes):
+    """Points that the law lets one expect from one factor, judged from the outlined images, as (size, draw, rater, run)."""
+    native = data["as_drawn"].swapaxes(1, 2).astype(np.float64)
+    return np.stack([law.expected_gain(native[order[:, :size]].mean(axis=1), some**2) for size, some in zip(sizes, mismatch)])
 
 
 def by_teacher(table, models, raters):
@@ -186,8 +204,8 @@ def resized_for_a_rater(data, groups, weights, at_home=None, reported=REPORTED_G
     """What a new rater gains when one model is kept and adapted to a few outlined images, beside the best choice of another model.
 
     ``at_home`` holds the mean score of every model on the data that they learned from. With it, the gains are also counted
-    for the model that led there. ``reported`` names the gains to report. Returns the report, and per group and number
-    of images the gains that the law expected of every trained copy, rater and draw with the actual ones.
+    for the model that led there. ``reported`` names the gains to report. Returns the report, and per group and number of
+    images the expected gain, the actual gain and the size of the mismatch for every trained copy, rater and draw.
     """
     n, run_models, raters = len(data["resized"]), data["run_models"], data["raters"].tolist()
     sizes, tested = subset_sizes(n)
@@ -216,7 +234,8 @@ def resized_for_a_rater(data, groups, weights, at_home=None, reported=REPORTED_G
     copies = np.arange(len(run_models))
     of_copies = [100 * t for t in law.fitted_scores(data["resized"], law.AS_DRAWN, copies, *common.equal_weights(data), order[None], sizes)]
     gained = np.swapaxes((of_copies[2] - of_copies[3])[0], -1, -2)                      # size, draw, rater, copy
-    expected = expected_from_few(data, order, sizes)
+    mismatch = mismatch_from_few(data, order, sizes)
+    expected = expected_from_few(data, mismatch, order, sizes)
     report, single = {}, {}
     for g, (m, r) in groups.items():
         kept, keep, few, gain = point[g]
@@ -226,13 +245,13 @@ def resized_for_a_rater(data, groups, weights, at_home=None, reported=REPORTED_G
                                 first.mean(axis=0, dtype=np.float64)[None][:, among][..., r], within[g],
                                 without_own(of_copies[0], data)[:, among][..., r])[-1]
         runs_of = [run_models == np.flatnonzero(m)[model] for model in kept[0]]
-        single[g] = {str(size): [np.concatenate([table[i][:, b][:, runs].ravel() for b, runs in zip(new, runs_of)]) for table in (expected, gained)]
-                     for i, size in enumerate(sizes)}
+        single[g] = {str(size): [np.concatenate([table[i][:, b][:, runs].ravel() for b, runs in zip(new, runs_of)])
+                                 for table in (expected, gained, abs(mismatch))] for i, size in enumerate(sizes)}
         report[g] = {
             "keep_pct": keep.mean(), "gain": gain_entries(gain, [sample[0][g][-1] for sample in samples], reported, sizes, tested),
             "single_networks": {"best_network": {"all_images": copy_gain["best_model"]["all_images"][0]},
                                 "resized": {"few": dict(zip(map(str, sizes), copy_gain["resized"]["few"][0]))}},
-            "by_expected_gain": {size: by_expected_gain(*cases, with_losses=False) for size, cases in single[g].items()}, "raters": {}}
+            "by_expected_gain": {size: by_expected_gain(*cases[:2], with_losses=False) for size, cases in single[g].items()}, "raters": {}}
         for q, b in enumerate(new):
             report[g]["raters"].setdefault(raters[b], []).append({
                 "kept_model": str(names[kept[0, q]]), "keep_pct": keep[0, q],
@@ -261,6 +280,7 @@ def pooled_outcomes(cases):
         for group, parts in groups.items():
             shared = [size for size in parts[0] if all(size in part for part in parts)]
             joined = {size: [np.concatenate(x) for x in zip(*(part[size] for part in parts))] for size in shared}
-            report.setdefault(structure, {})[group] = {"resized": {size: outcomes(*x) for size, x in joined.items()},
-                                                       "by_expected_gain": {size: by_expected_gain(*x) for size, x in joined.items()}}
+            report.setdefault(structure, {})[group] = {"resized": {size: outcomes(*x[:2]) for size, x in joined.items()},
+                                                       "by_expected_gain": {size: by_expected_gain(*x[:2]) for size, x in joined.items()},
+                                                       "forecast": {size: forecast(*x) for size, x in joined.items()}}
     return report

@@ -9,8 +9,8 @@ def missing(results):
 
 
 def test_a_figure_without_its_data_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
-    for n in range(1, 6):
-        monkeypatch.setattr(figures, f"figure{n}", missing if n in (1, 3) else lambda results: plt.figure())
+    for n in range(1, 7):
+        monkeypatch.setattr(figures, f"figure{n}", missing if n in (1, 2) else lambda results: plt.figure())
     figures.write({}, tmp_path)
-    assert sorted(p.name for p in tmp_path.glob("*.png")) == ["figure2.png", "figure4.png", "figure5.png"]
+    assert sorted(p.name for p in tmp_path.glob("*.png")) == ["figure3.png", "figure4.png", "figure5.png", "figure6.png"]
     assert capsys.readouterr().out.count("data/outlines.npz") == 2

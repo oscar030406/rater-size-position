@@ -3,12 +3,14 @@ of the gaps the law expects."""
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+from scipy.stats import spearmanr
 
 from analysis import common, references
 from redraw import levels, planar
 
 SETTINGS = tuple(common.EYES)
 MAJORITY = "consensus"
+WITHOUT_SINGLE_RATER_MODELS = [(s, t) for s in (*common.EYES, *common.SKIN) if s not in common.TAUGHT_BY_ONE for t in common.structures(s)]
 # The two models and the two raters, the old and the new one, that serve as an example.
 EXAMPLE = {"setting": "refuge", "structure": "cup", "models": ("segformer_b0", "fpn_convnext"), "raters": ("R7", "R1")}
 
@@ -108,6 +110,21 @@ def winners(data, models, run_models, groups):
         "first_place": dict(zip(names, models[native.argmax(axis=1)].tolist())), "model_sizes": {"total_area": of_models(total)}, "groups": result}
 
 
+def reference_sizes(results, setting, structure):
+    """Log total area of every reference as drawn, relative to the majority vote, from the summaries."""
+    raters = results["reference_change"]["settings"][setting][structure]["spread"]["all"]["rater_sizes"]
+    return {MAJORITY: 0.0, **{name: float(np.log(size)) for name, size in raters.items()}}
+
+
+def changes_in_range(results, setting, structure, group):
+    """Whether each new leader draws larger, for all changes of first place while the outlines of the vote or of one rater grow from the size
+    of the smallest rater to that of the largest."""
+    starts = results["winner_by_size"]["settings"][setting][structure]["groups"][group]["starts"]
+    size = reference_sizes(results, setting, structure)
+    own = [size[name] for name in starts if name != MAJORITY]
+    return [x["new_winner_larger"] for name, q in starts.items() for x in q["changes"] if min(own) <= size[name] + x["x"] - q["x"] <= max(own)]
+
+
 def foreground(data):
     """The mean area of the predictions and the raters' outlines in every image, the unit of contested areas."""
     return (data["prediction_areas"].mean(axis=1) + data["reference_areas"][:, :-1].mean(axis=1)) / 2
@@ -181,6 +198,21 @@ def expected_changes(setting, structure):
                                     {g: groups[g] for g in (*common.SHARED_GROUPS, "taught_architectures") if g in groups})}
 
 
+def rank_correlations(rows):
+    """How well the law, each spread alone and their product rank the actual changes over many settings, and how far off they are.
+
+    The product has no scale of its own and takes one coefficient that is fitted to the actual changes.
+    """
+    by = {name: np.array([row[name] for row in rows]) for name in ("expected_rms_pp", "model_spread", "rater_spread", "actual_rms_pp")}
+    by["product_of_spreads"], actual = by["model_spread"] * by["rater_spread"], by.pop("actual_rms_pp")
+    off = {name: np.log(actual / by[name]) for name in ("expected_rms_pp", "product_of_spreads")}
+    typical = lambda logs: np.exp(np.sqrt(np.mean(logs**2)))
+    return {"rows": len(rows), "rank_correlation_with_actual": {name: float(spearmanr(x, actual)[0]) for name, x in by.items()},
+            "typical_factor_between_actual_and_expected": {
+                "law": typical(off["expected_rms_pp"]),
+                "product_of_spreads_with_one_fitted_coefficient": typical(off["product_of_spreads"] - off["product_of_spreads"].mean())}}
+
+
 def summarize():
     first, area = {}, {}
     for setting in common.EYES:
@@ -191,5 +223,8 @@ def summarize():
             groups = {g: groups[g] for g in common.SHARED_GROUPS if g in groups}
             first.setdefault(setting, {})[structure] = winners(data, models, run_models, groups)
             area.setdefault(setting, {})[structure] = {"groups": contested(data, groups)}
+    law = {s: {t: expected_changes(s, t) for t in common.structures(s)} for s in (*common.EYES, *common.SKIN)}
+    agreement = {group: {"eye_and_skin": rank_correlations([law[s][t]["groups"][group] for s, t in WITHOUT_SINGLE_RATER_MODELS])}
+                 for group in ("all", "no_failed")}
     return {"winner_by_size": {"settings": first}, "disputed_area": {"settings": area, "example": example()},
-            "coefficient": {"settings": {s: {t: expected_changes(s, t) for t in common.structures(s)} for s in (*common.EYES, *common.SKIN)}}}
+            "coefficient": {"settings": law, "product_agreement": agreement}}

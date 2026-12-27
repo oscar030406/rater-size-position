@@ -154,11 +154,25 @@ def compare_draws(native, control, draws, pairs, groups):
     return result
 
 
+def spread_of_draws(found):
+    """The results of compare_draws as the average over all draws and the least and the most of single draws."""
+    least_and_most = lambda values: {"average": values[0], "draws": [values[1:].min(), values[1:].max()]}
+    return {group: {"moves_pct": least_and_most(moves), "order_reversed": least_and_most(counts)} for group, (moves, counts) in found.items()}
+
+
+def shape_changes_more(before, after):
+    """Percent of the images and pairs of raters in which the shape step changes more pixels than the raters disagree on.
+
+    The control then switches all of these, which are fewer.
+    """
+    return {"pairs_pct": 100 * (after > before)[before > 0].mean()}
+
+
 def summarize():
     average = {"settings": {}, "skin": {}, "reversals": {}}
     scaled = {"settings": {}, "skin": {}}
-    draws = {"draws": DRAWS, "settings": {}, "reversals": {"eye": {}}}
-    pooled, drawn_reversals = {"eye": {}, "skin": {}}, {}
+    draws = {"draws": DRAWS, "settings": {}, "skin": {}, "shape_changes_more": {}}
+    pooled, drawn_reversals = {"eye": {}, "skin": {}}, {"eye": {}, "skin": {}}
     for setting, structure in ((s, t) for s in (*common.EYES, *common.SKIN) for t in common.structures(s)):
         data = references.load(setting, structure)
         runs, pairs = common.main_runs(data["models"]), data["pairs"]
@@ -170,6 +184,7 @@ def summarize():
             steps = {name: z[name] for name in z.files}
 
         on_skin, taught = setting in common.SKIN, setting in common.TAUGHT_BY_ONE
+        scope = "skin" if on_skin else "eye"
         place = ("skin", setting.removeprefix("skin_"), "bce") if on_skin else ("settings", setting, structure)
         put = lambda block, value: block[place[0]].setdefault(place[1], {}).update({place[2]: value})
         gaps, reversals = step_report(native, steps["average"], matched, at_random, run_models, pairs, groups)
@@ -177,19 +192,21 @@ def summarize():
         by_model = common.mean_table(native, run_models)
         if not taught:
             for group, counts in reversals.items():
-                pooled["skin" if on_skin else "eye"].setdefault(group, []).append(counts)
+                pooled[scope].setdefault(group, []).append(counts)
             table = common.mean_table(steps["scaled"], run_models)
             put(scaled, {"gaps": {group: {step: {"left_pct": float(references.left_pct(share))} for step, share in
                                           shares_both_ways(by_model, table, pairs, *members).items()} for group, members in groups.items()}})
-        if not on_skin:
-            single = np.stack([100 * steps["draws"][:, run_models == m].mean(axis=1) for m in range(len(models))])
-            found = compare_draws(by_model, common.mean_table(at_random, run_models), single, pairs, groups)
-            put(draws, {group: {"moves_pct": {"average": moves[0], "draws": [moves[1:].min(), moves[1:].max()]}}
-                        for group, (moves, _) in found.items()})
-            if not taught:
-                for group, (_, counts) in found.items():
-                    drawn_reversals[group] = drawn_reversals.get(group, 0) + counts[1:]
+        single = np.stack([100 * steps["draws"][:, run_models == m].mean(axis=1) for m in range(len(models))])
+        found = compare_draws(by_model, common.mean_table(at_random, run_models), single, pairs, groups)
+        put(draws, spread_of_draws(found))
+        counts = references.disputed(data)
+        draws["shape_changes_more"][setting if on_skin else f"{setting}__{structure}"] = shape_changes_more(
+            counts[:, 0], counts[:, 1 + planar.METHODS.index("size_position")])
+        if not taught:
+            for group, (_, counts) in found.items():
+                drawn_reversals[scope][group] = drawn_reversals[scope].get(group, 0) + counts
     # The pooled counts leave out the models that learned from single raters.
     average["reversals"] = {scope: {group: labeled(add_counts(some)) for group, some in found.items()} for scope, found in pooled.items()}
-    draws["reversals"]["eye"] = {group: {"order_reversed": {"draws": [counts.min(), counts.max()]}} for group, counts in drawn_reversals.items()}
+    draws["reversals"] = {scope: {group: {"order_reversed": {"average": counts[0], "draws": [counts[1:].min(), counts[1:].max()]}}
+                                  for group, counts in some.items()} for scope, some in drawn_reversals.items()}
     return {"average_step": average, "scaled_redraw": scaled, "random_draws": draws}

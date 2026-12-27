@@ -8,6 +8,8 @@ from redraw import planar
 
 # The control switches as many disputed pixels as size and position together, picked at random.
 REPORTED = (*planar.METHODS, "random_pixels")
+# Raters and models of the two examples in Figure 1. The models of RIGA+ each learned from one of the two raters.
+EXAMPLES = {"refuge": (("R1", "R7"), ("segformer_b0", "fpn_convnext")), "riga_taught": (("R2", "R5"), ("R2/segformer_b0", "R5/segformer_b0"))}
 
 
 def score_path(setting, structure):
@@ -104,6 +106,27 @@ def load(setting, structure):
         return {name: z[name] for name in z.files}
 
 
+def example_gaps(data, raters, models):
+    """The gap between two models in every image, in points, on the way from one rater to another.
+
+    Returns (image, 4): under the first rater, under the shape of the second with the size and position of the first, under the
+    shape of the first with the size and position of the second, and under the second.
+    """
+    a, b = (data["raters"].tolist().index(r) for r in raters)
+    pairs = [tuple(pair) for pair in data["pairs"].tolist()]
+    there, back = pairs.index((a, b)), pairs.index((b, a))
+    native, moved = data["native"].astype(float), data["redrawn"][:, :, planar.METHODS.index("size_position")].astype(float)
+    scores = np.stack([native[:, :, a], moved[:, :, back], moved[:, :, there], native[:, :, b]], axis=-1)
+    first, second = (scores[:, data["models"] == model].mean(axis=1) for model in models)
+    return 100 * (first - second)
+
+
+def summarize_example(setting):
+    """The mean gap between the two models under the first rater, after the change of size and position, and under the second rater."""
+    raters, models = EXAMPLES[setting]
+    return {"raters": raters, "models": models, "gap_pp": example_gaps(load(setting, "cup"), raters, models).mean(axis=0)[[0, 2, 3]]}
+
+
 def flat(data, redrawn, runs=slice(None)):
     """Dice against the raters and the redraws side by side, as (image, run, reference)."""
     return np.concatenate((data["native"][:, runs], redrawn[:, runs].reshape(len(redrawn), -1, redrawn.shape[2] * redrawn.shape[3])), axis=2)
@@ -153,4 +176,5 @@ def summarize_skin(setting):
 
 def summarize():
     return {"reference_change": {"settings": {s: {t: summarize_eyes(s, t) for t in common.STRUCTURES} for s in common.EYES}},
-            "skin_reference_change": {"pairs": {s.removeprefix("skin_"): summarize_skin(s) for s in common.SKIN}}}
+            "skin_reference_change": {"pairs": {s.removeprefix("skin_"): summarize_skin(s) for s in common.SKIN}},
+            "examples": {setting: summarize_example(setting) for setting in EXAMPLES}}

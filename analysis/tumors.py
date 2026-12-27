@@ -29,7 +29,25 @@ def crop(voxels, shape, box):
     return out
 
 
-def score_case(outputs, outlines, pairs, factors, moves, shifts):
+def draws_path():
+    return score_path().with_name("tumor_draws.npz")
+
+
+def score_draws(predicted, outlined, matched, pairs, rng):
+    """Dice of every output with the first rater of every pair after single random picks of the control, as (draw, run, pair).
+
+    ``matched`` holds the first raters with the size and position of the second. As many of the voxels on which two raters
+    disagree are switched as this step settles.
+    """
+    drawn, tables = outlined.reshape(len(outlined), -1), []
+    for (a, b), (voxels, _) in zip(pairs, matched):
+        left = len(voxels) + np.count_nonzero(drawn[b]) - 2 * np.count_nonzero(drawn[b][voxels])
+        settled = max(np.count_nonzero(drawn[a] != drawn[b]) - left, 0)
+        tables.append(planar.random_draws(predicted, outlined[a], outlined[b], settled, steps.DRAWS, rng))
+    return np.stack(tables, axis=2)
+
+
+def score_case(outputs, outlines, pairs, factors, moves, shifts, rng):
     """Score one scan, as (run, rater) or (run, rater pair) unless noted otherwise.
 
     ``outputs`` holds the likeliest voxels of every run and their logits, and ``outlines`` the masks of the raters.
@@ -68,6 +86,7 @@ def score_case(outputs, outlines, pairs, factors, moves, shifts):
         "ranked": np.stack([law.dice_at_sizes_by_rank(logits, logits >= 0, everything[:, voxels], sizes, volumes)
                                             for voxels, logits in outputs], axis=1),
         "balls": np.array([volume.ball_dice(mask, beyond=True) for mask in outlined], dtype=np.float32),
+        "draws": score_draws(predicted, outlined, matched, pairs, rng),
         "prediction_areas": np.array([model.volume for model in models]), "reference_areas": volumes}
 
 
@@ -86,14 +105,16 @@ def score():
         masks = [*map(np.flatnonzero, outlines), *(voxels[logits >= 0] for voxels, logits in outputs_of(case))]
         return np.array([len(voxels) for voxels in masks]), np.stack([center(voxels, outlines.shape[1:]) for voxels in masks])
 
-    def one(case):
-        return score_case(outputs_of(case), common.load_outlines(path, case), pairs, *typical, shifts)
+    def one(i):
+        rng = np.random.default_rng([common.BOOT_SEED, i])
+        return score_case(outputs_of(cases[i]), common.load_outlines(path, cases[i]), pairs, *typical, shifts, rng)
 
     with ThreadPoolExecutor(common.WORKERS) as pool:
         volumes, centers = map(np.stack, zip(*pool.map(measure, cases)))
         typical = volume.typical_change(volumes[:, :len(raters)], centers[:, :len(raters)], pairs)
         shifts = volume.typical_step(centers[:, :len(raters), None] - centers[:, None, len(raters):])
-        rows = list(pool.map(one, cases))
+        rows = list(pool.map(one, range(len(cases))))
+    common.save_npz(draws_path(), draws=np.mean([row.pop("draws") for row in rows], axis=0))
     common.save_npz(score_path(), raters=raters, pairs=pairs, models=[run[0] for run in runs], seeds=[run[1] for run in runs], shifts=shifts,
                     **{name: np.stack([row[name] for row in rows]) for name in rows[0]})
 
@@ -134,6 +155,15 @@ def shuffled_names(data, groups):
 STEPS = ("size_position", "shape", "random_pixels")
 
 
+def control(data, way):
+    """Voxels on which two raters disagree before and after the first step, and the scores after as many random ones are switched."""
+    first, second = (data["reference_areas"][:, x] for x in data["pairs"].T)
+    after = data["agreement"][:, 1 + ("matched", "scaled").index(way)]
+    disputed = planar.disputed_pixels(data["agreement"][:, 0], first, second), planar.disputed_pixels(after, second, second)
+    scores = planar.random_correction(data["native"], *disputed, data["reference_areas"], data["prediction_areas"], data["pairs"])
+    return disputed, scores.astype(np.float32)
+
+
 def two_steps(data, groups, way):
     """How much of the changes of the gaps comes with size and position, how much with shape, and which reversals happen at which step.
 
@@ -141,16 +171,12 @@ def two_steps(data, groups, way):
     everywhere, which can fill a notch or cut off a bulge, and ``scaled`` keeps its proportions.
     """
     native, moved, pairs = data["native"], data[way], data["pairs"]
-    (a, b), order = pairs.T, pairs.tolist()
-    first, second = (data["reference_areas"][:, x] for x in (a, b))
-    after = data["agreement"][:, 1 + ("matched", "scaled").index(way)]
-    disputed = planar.disputed_pixels(data["agreement"][:, 0], first, second), planar.disputed_pixels(after, second, second)
-    control = planar.random_correction(native, *disputed, data["reference_areas"], data["prediction_areas"], pairs).astype(np.float32)
+    order, (_, at_random) = pairs.tolist(), control(data, way)
     # The first rater with the size and position of the second is, for the reversed pair, the second with the shape of the first.
-    redrawn = np.stack((moved, moved[..., [order.index([y, x]) for x, y in order]], control), axis=2)
+    redrawn = np.stack((moved, moved[..., [order.index([y, x]) for x, y in order]], at_random), axis=2)
     scores = np.concatenate((native, redrawn.reshape(*native.shape[:2], -1)), axis=2)
     gaps = references.gap_report(scores, data["run_models"], len(data["raters"]), pairs, groups, STEPS)
-    average, reversals = steps.step_report(native, data["average"], moved, control, data["run_models"], pairs, groups)
+    average, reversals = steps.step_report(native, data["average"], moved, at_random, data["run_models"], pairs, groups)
     kept = (*steps.REVERSALS, "size_and_position", "random_pixels")
     return gaps, average, {group: steps.labeled(pick(counts, *kept)) for group, counts in reversals.items()}
 
@@ -169,7 +195,7 @@ def summarize_outlines(data, groups):
         "cases": len(data["native"]),
         "gaps_toward_the_larger_model": {group: law_checks.counted(*law_checks.moves(table[m][:, r], of_models[m], of_raters[r])[:2])
                                          for group, (m, r) in groups.items()},
-        "gaps": {group: {"size_position": pick(x["size_position"], "share_pct", "left_pct", "left_ci95_pct"),
+        "gaps": {group: {"size_position": pick(x["size_position"], "share_pct", "left_pct", "left_ci95_pct", "left_less_than_random_ci95_pct"),
                          **{step: pick(x[step], "share_pct") for step in ("shape", "random_pixels")}} for group, x in gaps.items()},
         "spread": {group: {"model_sizes": sizes(names, of_models, m), "rater_sizes": sizes(raters, of_raters, r)}
                    for group, (m, r) in groups.items()},
@@ -180,6 +206,16 @@ def summarize_outlines(data, groups):
             "gaps": {group: {"size_position": pick(x["size_position"], "left_pct"), "random_pixels": pick(x["random_pixels"], "share_pct")}
                      for group, x in scaled_gaps.items()},
             "reversals": {group: pick(x, "clearly_reversed", "size_and_position") for group, x in scaled_reversals.items()}}}
+
+
+def random_draws(data, groups):
+    """How far single random picks of the control lie from the average over all picks."""
+    disputed, at_random = control(data, "matched")
+    with np.load(draws_path()) as z:
+        single = np.stack([100 * z["draws"][:, data["run_models"] == m].mean(axis=1) for m in range(len(data["names"]))])
+    found = steps.compare_draws(common.mean_table(data["native"], data["run_models"]), common.mean_table(at_random, data["run_models"]), single,
+                                data["pairs"], groups)
+    return {**steps.spread_of_draws(found), "shape_changes_more": steps.shape_changes_more(*disputed)}
 
 
 def summarize_cases():
@@ -229,12 +265,12 @@ def summarize():
         "rater_agreement": {"original": 100 * data["agreement"][:, 0].mean(dtype=np.float64)},
         "far_from_the_usual_ratio": {"median_pct": law_checks.far_from_the_usual_ratio(data["prediction_areas"], data["reference_areas"])},
         "opposite_mismatch": pick(opposite, "opposite_pct", "gain_opposite_pp", "gain_others_pp"),
-        **outlines, "drawn_in_one_place": some,
+        **outlines, "drawn_in_one_place": some, "random_draws": random_draws(data, shared),
         "balls": dict(zip(raters.tolist(), 100 * data["balls"].mean(axis=0, dtype=np.float64))), "beside_the_ball": circles,
         "changed_predictions": changed, "size_mismatch": pick(one_factor.size_mismatch(found, data, shared, every), "rows"),
         "gap_law": {"by_median_volume": {group: {"expected": {"size": pick(x["expected"]["size"], "correlation")}}
                                          for group, x in law_of_gaps.items()}},
-        "resized_for_a_rater": {"groups": {group: pick(x, "gain") for group, x in resized.items()}},
+        "resized_for_a_rater": {"groups": {group: pick(x, "keep_pct", "gain") for group, x in resized.items()}},
         "law": {group: {kind: one_factor.below_the_limit(one_factor.members(found, some), kind) for kind in ("size", "size_by_median")}
                 for group, some in shared.items()},
         "switching": {group: pick(taught.switching(scores, resized[group]["raters"]), "models_of_other_raters_pp") for group in ("all", "core")},

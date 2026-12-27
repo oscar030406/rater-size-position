@@ -1,6 +1,5 @@
 """Expected and actual changes of the gaps between models on three organs in abdominal CT, and what an output gains from the volume of a rater."""
 import numpy as np
-from scipy.stats import spearmanr
 
 from analysis import common, sizes
 from redraw import levels
@@ -49,17 +48,9 @@ def summarize_organ(data, k):
                      "median_ratio_of_a_model_and_a_rater": [typical.min(), typical.max()]}}
 
 
-def rank_correlations(rows):
-    """How well the law, and each spread alone, rank the actual changes over many settings."""
-    of = lambda name: [row[name] for row in rows]
-    return {"rows": len(rows), "rank_correlation_with_actual": {
-        name: float(spearmanr(of(name), of("actual_rms_pp"))[0]) for name in ("expected_rms_pp", "model_spread", "rater_spread")}}
-
-
 def summarize():
     data = load()
     organs = {organ: summarize_organ(data, k) for k, organ in enumerate(ORGANS)}
-    # Models taught by one rater each were trained later to test the law.
-    others = [sizes.expected_changes(s, t) for s in (*common.EYES, *common.SKIN) if s != "riga_taught" for t in common.structures(s)]
+    others = [sizes.expected_changes(s, t) for s, t in sizes.WITHOUT_SINGLE_RATER_MODELS]
     return {"abdominal_ct": {"organs": organs, "agreement_with_eye_and_skin": {
-        group: rank_correlations([block["groups"][group] for block in (*others, *organs.values())]) for group in ("all", "no_failed")}}}
+        group: sizes.rank_correlations([block["groups"][group] for block in (*others, *organs.values())]) for group in ("all", "no_failed")}}}
