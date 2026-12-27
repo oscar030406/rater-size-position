@@ -62,7 +62,8 @@ missing is left out.
 
 ## From scores to results
 
-The scores of single images are on Zenodo (https://doi.org/10.5281/zenodo.25604484). Unpack `scores.zip` here, then:
+The scores of single images are with [release v1.0](https://github.com/oscar030406/rater-size-position/releases/tag/v1.0),
+3.4 GB under CC BY 4.0. Unpack `scores-1.zip` and `scores-2.zip` here, then:
 
 ```bash
 python -m analysis summarize                 # everything, into results.json
@@ -100,7 +101,7 @@ python -m analysis score                     # all analyses, or: python -m analy
 
 `python -m train <data>` prepares the data and trains all models of the paper with its settings. It saves their outputs in
 `runs/`, and skips what is finished. The scans of CURVAS need a conversion that is not part of this code. The scores of its
-organs are in the Zenodo archive.
+organs are in `scores-2.zip`.
 
 The fine-tuned models need the results of the other analyses, because each new rater keeps the model that led before:
 
@@ -113,6 +114,8 @@ python -m analysis summarize fine_tuning
 On a laptop with an NVIDIA GeForce RTX 5070, training took between 5 hours (organs) and 15 hours (RIGA+ and tumors) per data
 set and up to 3 GB of GPU memory. Preparing the tumors needs 18 GB of main memory. Models that are trained again differ
 slightly from ours, and so do all numbers.
+
+The code and `results.json` are archived at https://doi.org/10.5281/zenodo.25604484.
 
 ## License
 
