@@ -58,5 +58,5 @@ Dice、大小和位置对齐以后的 Dice、相对大小、空掩膜的比例�
 
 ## 引用和许可
 
-请引用论文（[CITATION.cff](CITATION.cff)）。代码用 [MIT 许可](LICENSE)，数据集按各自发布方的条款使用。代码和结果存档在
+请引用论文（[CITATION.cff](CITATION.cff)）。代码用 [MIT 许可](LICENSE)，数据集按各自发布方的条款使用。预印本、代码和结果都在
 <https://doi.org/10.5281/zenodo.25604484>。
