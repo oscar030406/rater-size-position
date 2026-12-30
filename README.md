@@ -114,4 +114,4 @@ are in `scores-01.zip`. Models that are trained again differ slightly from ours,
 ## Citation and license
 
 Please cite the paper ([CITATION.cff](CITATION.cff)). The code is under the [MIT license](LICENSE). The data sets keep their
-own licenses. The code and `results.json` are archived at <https://doi.org/10.5281/zenodo.25604484>.
+own licenses. The preprint, the code and `results.json` are at <https://doi.org/10.5281/zenodo.25604484>.

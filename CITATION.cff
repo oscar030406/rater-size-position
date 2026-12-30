@@ -17,3 +17,15 @@ keywords:
   - benchmark ranking
   - Dice coefficient
   - model selection
+preferred-citation:
+  type: article
+  title: "Size and Position, More Than Shape: Why Segmentation Models of Compact Targets Trade Places When the Rater Changes"
+  authors:
+    - family-names: Lin
+      given-names: Zexin
+      affiliation: College of Artificial Intelligence, Nanjing University of Posts and Telecommunications
+      orcid: https://orcid.org/0009-0007-9993-5453
+  year: 2026
+  journal: Zenodo
+  notes: Preprint
+  doi: 10.5281/zenodo.25604484
